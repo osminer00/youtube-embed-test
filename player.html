@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI DJ Hosted Player</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{
+    margin:0;
+    width:100%;
+    height:100%;
+    background:#000;
+    color:#fff;
+    font-family:Arial,sans-serif;
+  }
+  body{
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    overflow:hidden;
+  }
+  .shell{
+    width:100%;
+    height:100%;
+    position:relative;
+    background:#000;
+  }
+  #player{
+    width:100%;
+    height:100%;
+  }
+  .empty{
+    position:absolute;
+    inset:0;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    color:#aaa;
+    font-size:14px;
+    letter-spacing:.2px;
+    text-align:center;
+    padding:24px;
+    background:#000;
+  }
+</style>
+</head>
+<body>
+  <div class="shell">
+    <div id="player"></div>
+    <div class="empty" id="empty">Hosted AI DJ player is ready.</div>
+  </div>
+<script>
+const params=new URLSearchParams(window.location.search);
+const openerOrigin=params.get('origin')||'*';
+let player=null;
+let pendingVideoId=params.get('v')||'';
+
+function getVideoId(input){
+  const value=String(input||'').trim();
+  if(!value) return '';
+  const match=value.match(/(?:v=|youtu\.be\/|embed\/|shorts\/|live\/)([A-Za-z0-9_-]{11})/);
+  if(match) return match[1];
+  if(/^[A-Za-z0-9_-]{11}$/.test(value)) return value;
+  return '';
+}
+
+function postToHost(payload){
+  if(window.opener && !window.opener.closed){
+    window.opener.postMessage(payload,openerOrigin);
+  }
+  if(window.parent && window.parent!==window){
+    window.parent.postMessage(payload,openerOrigin);
+  }
+}
+
+function setEmptyVisible(visible){
+  document.getElementById('empty').style.display=visible?'flex':'none';
+}
+
+function playVideo(videoId){
+  const normalized=getVideoId(videoId);
+  if(!normalized) return;
+  pendingVideoId=normalized;
+  if(player && typeof player.loadVideoById==='function'){
+    setEmptyVisible(false);
+    player.loadVideoById(normalized);
+    document.title=`AI DJ Player - ${normalized}`;
+  }
+}
+
+window.onYouTubeIframeAPIReady=()=>{
+  player=new YT.Player('player',{
+    width:'100%',
+    height:'100%',
+    videoId:pendingVideoId||undefined,
+    playerVars:{
+      autoplay:1,
+      playsinline:1,
+      rel:0,
+      modestbranding:1
+    },
+    events:{
+      onReady:()=>{
+        setEmptyVisible(!pendingVideoId);
+        if(pendingVideoId){
+          player.loadVideoById(pendingVideoId);
+          document.title=`AI DJ Player - ${pendingVideoId}`;
+        }
+        postToHost({type:'ytdj-player-ready'});
+      },
+      onStateChange:event=>{
+        postToHost({type:'ytdj-player-state',state:event.data,videoId:pendingVideoId});
+        if(event.data===YT.PlayerState.ENDED){
+          postToHost({type:'ytdj-video-ended',videoId:pendingVideoId});
+        }
+      },
+      onError:event=>{
+        postToHost({type:'ytdj-player-error',code:event.data,videoId:pendingVideoId});
+      }
+    }
+  });
+};
+
+window.addEventListener('message',event=>{
+  if(openerOrigin!=='*' && event.origin!==openerOrigin) return;
+  const data=event.data||{};
+  if(data.type==='ytdj-play-video'){
+    playVideo(data.videoId);
+  }
+});
+
+const script=document.createElement('script');
+script.src='https://www.youtube.com/iframe_api';
+document.head.appendChild(script);
+</script>
+</body>
+</html>
